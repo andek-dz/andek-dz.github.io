@@ -2514,7 +2514,7 @@ if ("serviceWorker" in navigator) { window.addEventListener("load", () => { navi
 "use strict";
 var CB_URL = "https://ncbdbmughdfylaesjfsq.supabase.co";
 var CB_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5jYmRibXVnaGRmeWxhZXNqZnNxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3NzYxODgsImV4cCI6MjExMjM1MjE4OH0.vDq24dXgB-VQCInrmlRlUxs_4uOs7Hz5P_Hie3LsfSY";
-var cbSession = null, cbProfile = null;
+var cbSession = null, cbProfile = null, cbPendingCheckout = false;
 try { cbSession = JSON.parse(localStorage.getItem("andek_session_v1") || "null"); } catch(e){ cbSession = null; }
 
 function cbHeaders(extra){
@@ -2657,18 +2657,31 @@ function cbOpenAuth(mode){
   $("modalOverlay").classList.add("open");
 }
 function cbMsg(t){ var m = $("cbAuthMsg"); if (m) m.innerHTML = '<div class="cb-alert">' + esc(t) + '</div>'; }
+function cbRequireAuth(why){
+  if (cbSession) return true;
+  toast(why);
+  cbOpenAuth();
+  return false;
+}
+function cbAfterAuth(){
+  if (cbPendingCheckout){
+    cbPendingCheckout = false;
+    if (typeof showView === "function") showView("cart");
+    toast("حسابك جاهز — راجع سلتك وأكّد الطلب");
+  }
+}
 function cbUiSignUp(){
   var name = $("cbName").value.trim(), phone = $("cbPhone").value.trim(), email = $("cbEmail").value.trim(), pass = $("cbPass").value;
   if (!name) return cbMsg("اكتب الاسم الكامل لإنشاء الحساب");
   if (!validDZPhone(phone)) return cbMsg("رقم هاتف جزائري صحيح إلزامي لإنشاء الحساب");
   if (!email || pass.length < 6) return cbMsg("بريد صحيح وكلمة مرور من 6 أحرف على الأقل");
-  cbSignUp(name, phone, email, pass).then(function(){ closeModal(); toast("مرحباً بك في «عندك» — تم إنشاء حسابك السحابي"); })
+  cbSignUp(name, phone, email, pass).then(function(){ closeModal(); toast("مرحباً بك في «عندك» — تم إنشاء حسابك السحابي"); cbAfterAuth(); })
   .catch(function(e){ cbMsg("تعذّر إنشاء الحساب — " + (e.message || "خطأ")); });
 }
 function cbUiSignIn(){
   var email = $("cbEmail").value.trim(), pass = $("cbPass").value;
   if (!email || !pass) return cbMsg("اكتب البريد وكلمة المرور");
-  cbSignIn(email, pass).then(function(){ closeModal(); toast("تم تسجيل الدخول — أهلاً بعودتك"); })
+  cbSignIn(email, pass).then(function(){ closeModal(); toast("تم تسجيل الدخول — أهلاً بعودتك"); cbAfterAuth(); })
   .catch(function(){ cbMsg("بيانات دخول غير صحيحة — تحقق وحاول مجدداً"); });
 }
 
@@ -2676,6 +2689,12 @@ function cbUiSignIn(){
 var cbOrigSubmit = window.submitOrder;
 if (typeof cbOrigSubmit === "function"){
   window.submitOrder = function(){
+    if (!cbSession){
+      cbPendingCheckout = true;
+      toast("لإتمام الطلب أنشئ حسابك أو سجّل الدخول — سلتك محفوظة ولن تضيع");
+      cbOpenAuth();
+      return;
+    }
     var beforeId = S.orders.length ? S.orders[0].id : null;
     cbOrigSubmit();
     try {
@@ -2712,6 +2731,19 @@ if (typeof cbOrigSubmit === "function"){
   };
 }
 
+/* ---- action gates (registration required at the point of action) ---- */
+[["submitComplaint", "لتقديم شكوى أنشئ حسابك أو سجّل الدخول"],
+  ["submitReview", "لنشر رأيك أنشئ حسابك أو سجّل الدخول"],
+  ["rateCourier", "لتقييم الموصّل أنشئ حسابك أو سجّل الدخول"]].forEach(function(pair){
+  var orig = window[pair[0]];
+  if (typeof orig === "function"){
+    window[pair[0]] = function(){
+      if (!cbRequireAuth(pair[1])) return;
+      return orig.apply(this, arguments);
+    };
+  }
+});
+
 /* ---- boot ---- */
 function cbInit(){
   if (!document.getElementById("cbStyle")){
@@ -2737,6 +2769,7 @@ if (document.readyState === "loading") document.addEventListener("DOMContentLoad
 })();
 </script>
 </body>
+
 
 
 
