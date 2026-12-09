@@ -2619,30 +2619,40 @@ function cbRenderAcctBtn(){
   btn.style.position = "relative";
   btn.title = cbSession ? ("حسابي — " + (cbProfile ? cbProfile.full_name : cbSession.user.email)) : "دخول / حساب جديد";
 }
-function cbOpenAuth(){
+function cbOpenAuth(mode){
   var box = $("modalBox"); if (!box) return;
   if (cbSession){
     box.innerHTML = '<button class="modal-close" onclick="closeModal()">✕</button>'
-      + '<h3 style="margin-bottom:8px">حسابي في «عندك»</h3>'
-      + '<p style="font-weight:700">' + esc(cbProfile ? cbProfile.full_name : "") + '</p>'
-      + '<p style="color:var(--muted);font-weight:600">' + esc(cbSession.user.email) + (cbProfile ? ' — الدور: ' + esc(cbProfile.role) : '') + '</p>'
-      + '<p style="color:var(--muted);font-weight:600;margin-top:6px">حسابك سحابي: طلباتك تُحفظ في قاعدة بيانات المنصة وتظهر لك على أي جهاز.</p>'
+      + '<h3 style="margin-bottom:10px">حسابي في «عندك»</h3>'
+      + '<div class="cb-field"><label>الاسم</label><p style="font-weight:800">' + esc(cbProfile ? cbProfile.full_name : "—") + '</p></div>'
+      + '<div class="cb-field"><label>البريد الإلكتروني</label><p style="font-weight:700;color:var(--muted)">' + esc(cbSession.user.email) + '</p></div>'
+      + '<div class="cb-field"><label>الدور</label><p style="font-weight:700;color:var(--muted)">' + esc(cbProfile ? cbProfile.role : "buyer") + '</p></div>'
+      + '<p style="color:var(--muted);font-weight:600;margin-top:4px">حسابك سحابي: طلباتك تُحفظ في قاعدة بيانات المنصة وتظهر لك على أي جهاز.</p>'
       + '<button class="btn btn-primary btn-block" style="margin-top:14px" onclick="ANDEK_CLOUD.signOut();closeModal();toast(\'تم تسجيل الخروج\')">تسجيل الخروج</button>';
+  } else if (mode === "signup"){
+    box.innerHTML = '<button class="modal-close" onclick="closeModal()">✕</button>'
+      + '<h3 style="margin-bottom:6px">الدخول إلى «عندك»</h3>'
+      + '<p style="color:var(--muted);font-weight:600;margin-bottom:12px">بحساب سحابي واحد: اطلب من أي جهاز، وتابع طلباتك ومحفظتك أينما كنت.</p>'
+      + '<div class="cb-tabs"><button class="btn btn-soft" onclick="ANDEK_CLOUD.openAuth()">دخول</button><button class="btn btn-primary" onclick="ANDEK_CLOUD.openAuth(\'signup\')">حساب جديد</button></div>'
+      + '<div id="cbAuthMsg"></div>'
+      + '<div class="cb-field"><label for="cbName">الاسم الكامل</label><input id="cbName" autocomplete="name"></div>'
+      + '<div class="cb-field"><label for="cbPhone">رقم الهاتف</label><input id="cbPhone" inputmode="tel" placeholder="0551234567"></div>'
+      + '<div class="cb-field"><label for="cbEmail">البريد الإلكتروني</label><input id="cbEmail" type="email" autocomplete="email"></div>'
+      + '<div class="cb-field"><label for="cbPass">كلمة المرور</label><input id="cbPass" type="password" autocomplete="new-password"></div>'
+      + '<button class="btn btn-primary btn-block" style="margin-top:4px" onclick="ANDEK_CLOUD.uiSignUp()">إنشاء الحساب</button>';
   } else {
     box.innerHTML = '<button class="modal-close" onclick="closeModal()">✕</button>'
       + '<h3 style="margin-bottom:6px">الدخول إلى «عندك»</h3>'
-      + '<p style="color:var(--muted);font-weight:600;margin-bottom:10px">بحساب سحابي واحد: اطلب من أي جهاز، وتابع طلباتك ومحفظتك أينما كنت.</p>'
+      + '<p style="color:var(--muted);font-weight:600;margin-bottom:12px">بحساب سحابي واحد: اطلب من أي جهاز، وتابع طلباتك ومحفظتك أينما كنت.</p>'
+      + '<div class="cb-tabs"><button class="btn btn-primary" onclick="ANDEK_CLOUD.openAuth()">دخول</button><button class="btn btn-soft" onclick="ANDEK_CLOUD.openAuth(\'signup\')">حساب جديد</button></div>'
       + '<div id="cbAuthMsg"></div>'
-      + '<label>الاسم الكامل (للحساب الجديد فقط)</label><input id="cbName" autocomplete="name">'
-      + '<label>رقم الهاتف (للحساب الجديد فقط)</label><input id="cbPhone" inputmode="tel" placeholder="0551234567">'
-      + '<label>البريد الإلكتروني</label><input id="cbEmail" type="email" autocomplete="email">'
-      + '<label>كلمة المرور</label><input id="cbPass" type="password" autocomplete="current-password">'
-      + '<div style="display:flex;gap:8px;margin-top:14px"><button class="btn btn-primary" style="flex:1" onclick="ANDEK_CLOUD.uiSignIn()">دخول</button>'
-      + '<button class="btn btn-soft" style="flex:1" onclick="ANDEK_CLOUD.uiSignUp()">إنشاء حساب جديد</button></div>';
+      + '<div class="cb-field"><label for="cbEmail">البريد الإلكتروني</label><input id="cbEmail" type="email" autocomplete="email"></div>'
+      + '<div class="cb-field"><label for="cbPass">كلمة المرور</label><input id="cbPass" type="password" autocomplete="current-password"></div>'
+      + '<button class="btn btn-primary btn-block" style="margin-top:4px" onclick="ANDEK_CLOUD.uiSignIn()">دخول</button>';
   }
   $("modalOverlay").classList.add("open");
 }
-function cbMsg(t){ var m = $("cbAuthMsg"); if (m) m.innerHTML = '<div class="empty" style="color:var(--red);margin-bottom:8px">' + esc(t) + '</div>'; }
+function cbMsg(t){ var m = $("cbAuthMsg"); if (m) m.innerHTML = '<div class="cb-alert">' + esc(t) + '</div>'; }
 function cbUiSignUp(){
   var name = $("cbName").value.trim(), phone = $("cbPhone").value.trim(), email = $("cbEmail").value.trim(), pass = $("cbPass").value;
   if (!name) return cbMsg("اكتب الاسم الكامل لإنشاء الحساب");
@@ -2700,6 +2710,11 @@ if (typeof cbOrigSubmit === "function"){
 
 /* ---- boot ---- */
 function cbInit(){
+  if (!document.getElementById("cbStyle")){
+    var st = document.createElement("style"); st.id = "cbStyle";
+    st.textContent = ".cb-field{margin:0 0 12px}.cb-field label{display:block;font-weight:800;margin:0 0 6px;font-size:14px}.cb-field input{width:100%;box-sizing:border-box;display:block}.cb-tabs{display:flex;gap:8px;margin:0 0 14px}.cb-tabs .btn{flex:1}.cb-alert{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:12px;padding:9px 12px;font-weight:700;margin:0 0 12px;font-size:14px}html[data-theme='dark'] .cb-alert{background:#3f1d1d;border-color:#7f1d1d;color:#fca5a5}";
+    document.head.appendChild(st);
+  }
   var themeBtn = document.getElementById("themeBtn");
   if (themeBtn && themeBtn.parentNode && !document.getElementById("cloudAcctBtn")){
     var btn = document.createElement("button");
@@ -2718,6 +2733,7 @@ if (document.readyState === "loading") document.addEventListener("DOMContentLoad
 })();
 </script>
 </body>
+
 
 
 </html>
