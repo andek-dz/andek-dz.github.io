@@ -3,6 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'">
 <title>عندك — Andek | سوق حيّك، كل شيء قريب منك</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -12,7 +14,7 @@
 <meta property="og:title" content="عندك — Andek | سوق حيّك الجزائري">
 <meta property="og:description" content="محلات حيّك القريبة، طلبات بالدفع عند الاستلام، وتوصيل مع أقرب موصّل — كل الفئات، كل الولايات.">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://andek-dz.github.io/">
+<meta property="og:url" content="https://salvadorhm10.github.io/andek/">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="عندك — Andek">
@@ -875,7 +877,14 @@ function seedState(){
 /* ================== الحالة ================== */
 const LS_KEY = "andek_state_v1";
 let S;
-try { S = DataLayer.read() || seedState(); } catch(e){ S = seedState(); }
+/* طبقة البيانات: نقطة التبديل الوحيدة عند الانتقال من التخزين المحلي إلى قاعدة بيانات سحابية.
+   اليوم تقرأ/تكتب في localStorage — غداً تُستبدل أجسام هذه الدوال فقط بطلبات Firestore/REST
+   دون لمس أي منطق في الواجهة. خطة الانتقال الكاملة: ANDEK-BACKEND-MIGRATION-PLAN.md */
+const DataLayer = {
+  read(){ try { return JSON.parse(localStorage.getItem(LS_KEY)); } catch(e){ return null; } },
+  persist(s){ try { localStorage.setItem(LS_KEY, JSON.stringify(s)); } catch(e){} }
+};
+try { S = sanitizeState(DataLayer.read() || seedState()); } catch(e){ S = seedState(); }
 /* تنظيف دفاعي: إزالة أي إيموجي باقٍ في بيانات محفوظة قديمة (مثلاً وسيلة موصّل قديمة) عند الفتح، وحفظ النسخة النظيفة */
 (function(){
   var before = "";
@@ -889,13 +898,6 @@ try { S = DataLayer.read() || seedState(); } catch(e){ S = seedState(); }
   stripSavedEmoji(S);
   try { if (JSON.stringify(S) !== before) save(); } catch(e){}
 })();
-/* طبقة البيانات: نقطة التبديل الوحيدة عند الانتقال من التخزين المحلي إلى قاعدة بيانات سحابية.
-   اليوم تقرأ/تكتب في localStorage — غداً تُستبدل أجسام هذه الدوال فقط بطلبات Firestore/REST
-   دون لمس أي منطق في الواجهة. خطة الانتقال الكاملة: ANDEK-BACKEND-MIGRATION-PLAN.md */
-const DataLayer = {
-  read(){ try { return JSON.parse(localStorage.getItem(LS_KEY)); } catch(e){ return null; } },
-  persist(s){ try { localStorage.setItem(LS_KEY, JSON.stringify(s)); } catch(e){} }
-};
 function save(){ DataLayer.persist(S); snapState(); }
 function snapState(){ try {
   const now = Date.now();
@@ -951,6 +953,17 @@ const REVIEW_POOL = [
 /* ================== أدوات ================== */
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function throttleWait(key){ try { const r = JSON.parse(sessionStorage.getItem(key) || '{"until":0}'); const n = Date.now(); return r.until > n ? Math.ceil((r.until - n) / 1000) : 0; } catch(e){ return 0; } }
+function throttleFail(key, maxFails, lockSec){ try { const r = JSON.parse(sessionStorage.getItem(key) || '{"n":0,"until":0}'); r.n = (r.n || 0) + 1; if (r.n >= maxFails){ r.until = Date.now() + lockSec * 1000; r.n = 0; } sessionStorage.setItem(key, JSON.stringify(r)); } catch(e){} }
+function throttleReset(key){ try { sessionStorage.removeItem(key); } catch(e){} }
+function sanitizeState(st){
+  const num = (v, min) => { v = Number(v); return isFinite(v) ? Math.max(min, v) : min; };
+  if (!st || typeof st !== "object") return st;
+  st.wallet = num(st.wallet, 0); st.points = Math.floor(num(st.points, 0));
+  (st.products || []).forEach(p => { p.price = num(p.price, 0); if (p.oldPrice != null) p.oldPrice = num(p.oldPrice, 0); });
+  (st.orders || []).forEach(o => { o.total = num(o.total, 0); });
+  return st;
+}
 const fmt = n => Number(n).toLocaleString("fr-DZ") + " دج";
 function haversine(a, b, c, d){
   const R = 6371, t = Math.PI/180;
@@ -1985,12 +1998,16 @@ function rejectEntity(kind, id){
 const ADMIN_PIN = "1234";
 let adminUnlocked = false;
 function unlockAdmin(){
+  const waitP = throttleWait("andek_pin");
+  if (waitP){ toast("محاولات كثيرة خاطئة — انتظر " + waitP + " ثانية"); return; }
   const v = (($("adminPin") || {}).value || "").trim();
   if (v === ADMIN_PIN){
+    throttleReset("andek_pin");
     adminUnlocked = true;
     audit("لوحة الإدارة", "دخول ناجح", "فُتحت لوحة الإدارة برمز الدخول التجريبي");
     save(); renderAudit(); toast("مرحباً بك في لوحة الإدارة");
   } else {
+    throttleFail("andek_pin", 5, 60);
     audit("لوحة الإدارة", "محاولة دخول فاشلة", "أُدخل رمز دخول خاطئ");
     save(); toast("رمز خاطئ — حاول مرة أخرى");
   }
@@ -2075,6 +2092,7 @@ function openComplaint(oid){
   $("modalOverlay").classList.add("open");
 }
 function submitComplaint(){
+  if (throttleWait("andek_send")){ toast("يرجى الانتظار بضع ثوانٍ قبل إرسال آخر"); return; }
   const desc = $("cmpDesc").value.trim();
   if (!desc){ toast("اكتب وصف المشكلة أولاً"); return; }
   const ref = "CMP-" + (++S.seq.complaint);
@@ -2168,6 +2186,7 @@ function voiceSearch(){
 }
 function submitContact(ev){
   ev.preventDefault();
+  if (throttleWait("andek_send")){ toast("يرجى الانتظار بضع ثوانٍ قبل إرسال آخر"); return; }
   const name = $("ctName").value.trim();
   const phone = $("ctPhone").value.trim();
   const msg = $("ctMsg").value.trim();
@@ -2201,13 +2220,17 @@ function setMsgRead(id){
 }
 function trackOrder(){
   const box = $("trackResult"); if (!box) return;
+  const waitT = throttleWait("andek_trk");
+  if (waitT){ box.innerHTML = '<div class="empty" style="color:var(--red)">محاولات كثيرة خاطئة — انتظر ' + waitT + ' ثانية ثم أعد المحاولة</div>'; return; }
   const id = ($("trackId").value || "").trim().toUpperCase();
   const ph = normPhone($("trackPhone").value || "");
   const o = S.orders.find(x => x.id.toUpperCase() === id);
   if (!o || !ph || (o.buyer.phone !== ph && !(o.gift && normPhone(o.gift.phone || "") === ph))){
+    throttleFail("andek_trk", 5, 60);
     box.innerHTML = '<div class="empty" style="color:var(--red)">تعذّر العثور على الطلب — تحقق من رقم الطلب ورقم الهاتف المستعمل عند الطلب</div>';
     return;
   }
+  throttleReset("andek_trk");
   const s = storeById(o.storeId);
   const courier = o.courierId ? S.couriers.find(c => c.id === o.courierId) : null;
   const steps = (o.timeline || []).map(e => '<div class="step done"><div class="dot">✓</div><div><b style="font-size:14.5px">' + (STATUS_LABEL[e.st] || e.st) + '</b><div style="color:var(--muted);font-size:12.5px;font-weight:700">' + new Date(e.t).toLocaleString("ar-DZ") + '</div></div></div>').join("");

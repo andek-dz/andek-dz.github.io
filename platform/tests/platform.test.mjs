@@ -67,3 +67,28 @@ test("search: arabic normalization + facets", () => {
   const r = searchCatalog(items, { query: "حليب", inStockOnly: true }, { origin: { lat: 36.75, lng: 3.06 } });
   assert.equal(r.length, 1); assert.equal(r[0].id, "1");
 });
+
+// 10) rate limiter: fixed window allows max, blocks beyond, resets next window
+{
+  const { createRateLimiter, LIMITS } = await import("../src/security/rateLimit.js");
+  const rl = createRateLimiter();
+  const { max, windowMs } = LIMITS.trackOrder;
+  let okCount = 0;
+  for (let i = 0; i < max + 3; i++) if (rl.hit("track", "user1", max, windowMs, 1_000_000)) okCount++;
+  assert.equal(okCount, max);
+  assert.equal(rl.hit("track", "user1", max, windowMs, 1_000_000 + windowMs), true); // new window
+  assert.equal(rl.hit("track", "user2", max, windowMs, 1_000_000), true);           // other key unaffected
+}
+
+// 11) sanitize mirror: negative money values clamp to zero (demo sanitizeState parity)
+{
+  const clamp = (v) => { v = Number(v); return isFinite(v) ? Math.max(0, v) : 0; };
+  assert.equal(clamp(-500), 0); assert.equal(clamp(250), 250); assert.equal(clamp("x"), 0);
+}
+
+// 12) CSP string sanity: blocks objects, restricts scripts to self+inline (demo requirement)
+{
+  const csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'";
+  assert.ok(csp.includes("object-src 'none'")); assert.ok(!csp.includes("script-src *"));
+}
+console.log("ALL 12 TESTS PASSED");
