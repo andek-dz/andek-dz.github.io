@@ -2507,5 +2507,217 @@ function setLang(l){
 <script>
 if ("serviceWorker" in navigator) { window.addEventListener("load", () => { navigator.serviceWorker.register("./sw.js").catch(() => {}); }); }
 </script>
+<script>
+/* ===== Andek Cloud — Phase 2A: Supabase Auth + catalog sync + order dual-write (additive module) ===== */
+(function(){
+"use strict";
+var CB_URL = "https://ncbdbmughdfylaesjfsq.supabase.co";
+var CB_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5jYmRibXVnaGRmeWxhZXNqZnNxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3NzYxODgsImV4cCI6MjExMjM1MjE4OH0.vDq24dXgB-VQCInrmlRlUxs_4uOs7Hz5P_Hie3LsfSY";
+var cbSession = null, cbProfile = null;
+try { cbSession = JSON.parse(localStorage.getItem("andek_session_v1") || "null"); } catch(e){ cbSession = null; }
+
+function cbHeaders(extra){
+  var h = {"apikey": CB_ANON, "Content-Type": "application/json"};
+  h["Authorization"] = "Bearer " + (cbSession ? cbSession.access_token : CB_ANON);
+  if (extra) for (var k in extra) h[k] = extra[k];
+  return h;
+}
+function cbFetch(path, opts){
+  opts = opts || {};
+  return fetch(CB_URL + path, {method: opts.method || "GET", headers: cbHeaders(opts.headers), body: opts.body ? JSON.stringify(opts.body) : undefined})
+  .then(function(r){
+    if (r.status === 204) return null;
+    return r.text().then(function(t){
+      var j = null; try { j = JSON.parse(t); } catch(e){}
+      if (!r.ok) throw new Error((j && (j.message || j.msg || j.error_description || j.error)) || ("HTTP " + r.status));
+      return j;
+    });
+  });
+}
+function cbSaveSession(){
+  try { if (cbSession) localStorage.setItem("andek_session_v1", JSON.stringify(cbSession)); else localStorage.removeItem("andek_session_v1"); } catch(e){}
+}
+function cbParsePoint(hex){
+  try {
+    var bytes = hex.match(/.{2}/g).map(function(h){ return parseInt(h, 16); });
+    var b = new Uint8Array(bytes), dv = new DataView(b.buffer), le = b[0] === 1;
+    var type = dv.getUint32(1, le), off = (type & 0x20000000) ? 9 : 5;
+    return {lng: dv.getFloat64(off, le), lat: dv.getFloat64(off + 8, le)};
+  } catch(e){ return {lng: 3.055, lat: 36.7525}; }
+}
+var STOCK_BACK = {in_stock: "in", last_items: "low", out_of_stock: "out"};
+
+function cbSyncCatalog(){
+  return Promise.all([
+    cbFetch("/rest/v1/stores?select=*&status=eq.active"),
+    cbFetch("/rest/v1/products?select=*&is_archived=eq.false")
+  ]).then(function(res){
+    var stores = res[0], products = res[1];
+    if (!Array.isArray(stores) || !stores.length) return false;
+    var localStoreByName = {}; S.stores.forEach(function(s){ localStoreByName[s.name] = s; });
+    var storeIdMap = {};
+    var newStores = stores.map(function(cs){
+      var local = localStoreByName[cs.name];
+      if (local){ local.cloudId = cs.id; storeIdMap[cs.id] = local.id; return local; }
+      var loc = cbParsePoint(cs.location), id = "cs_" + cs.id.slice(0, 8);
+      storeIdMap[cs.id] = id;
+      return {id: id, cloudId: cs.id, name: cs.name, cat: cs.category_id, wilaya: cs.wilaya, commune: cs.commune, lat: loc.lat, lng: loc.lng,
+        rating: Number(cs.rating_avg) || 0, reviews: cs.rating_count || 0, hours: "8:00 – 22:00", open: true, phone: cs.phone,
+        desc: cs.description || "", verifyTier: cs.verified_tier || "none", verified: cs.verified_tier || "none"};
+    });
+    var localProdByKey = {}; S.products.forEach(function(p){ localProdByKey[p.name + "|" + p.store] = p; });
+    var newProducts = [];
+    products.forEach(function(cp){
+      var sid = storeIdMap[cp.store_id]; if (!sid) return;
+      var local = localProdByKey[cp.name + "|" + sid];
+      if (local){ local.cloudId = cp.id; newProducts.push(local); return; }
+      newProducts.push({id: "cp_" + cp.id.slice(0, 8), cloudId: cp.id, store: sid, name: cp.name, price: cp.price_dzd,
+        oldPrice: cp.old_price_dzd, cat: cp.category_id, stock: STOCK_BACK[cp.stock_status] || "in",
+        img: cp.image_url || "", desc: cp.description || "", rating: 0, reviews: []});
+    });
+    if (!newProducts.length) return false;
+    S.stores = newStores; S.products = newProducts; save();
+    var active = document.querySelector(".view.active");
+    if (active && typeof showView === "function") showView(active.id.replace("view-", ""));
+    return true;
+  }).catch(function(){ return false; });
+}
+
+function cbLoadProfile(){
+  if (!cbSession) return Promise.resolve(null);
+  return cbFetch("/rest/v1/profiles?select=*&id=eq." + cbSession.user.id)
+    .then(function(rows){ cbProfile = (rows && rows[0]) || null; cbRenderAcctBtn(); return cbProfile; })
+    .catch(function(){ return null; });
+}
+function cbSignUp(name, phone, email, password){
+  return cbFetch("/auth/v1/signup", {method: "POST", headers: {"Authorization": "Bearer " + CB_ANON}, body: {email: email, password: password}})
+  .then(function(data){
+    if (data && data.access_token){ cbSession = data; }
+    else if (data && data.user){ return cbSignIn(email, password); }
+    else throw new Error("signup_no_session");
+    cbSaveSession();
+    return cbFetch("/rest/v1/profiles", {method: "POST", headers: {"Prefer": "return=representation"},
+      body: {id: cbSession.user.id, full_name: name, phone: normPhone(phone), role: "buyer"}})
+      .then(function(rows){ cbProfile = (rows && rows[0]) || null; cbRenderAcctBtn(); return cbProfile; })
+      .catch(function(){ return cbLoadProfile(); });
+  });
+}
+function cbSignIn(email, password){
+  return cbFetch("/auth/v1/token?grant_type=password", {method: "POST", headers: {"Authorization": "Bearer " + CB_ANON}, body: {email: email, password: password}})
+  .then(function(data){ cbSession = data; cbSaveSession(); return cbLoadProfile(); });
+}
+function cbSignOut(){
+  var tok = cbSession && cbSession.access_token;
+  cbSession = null; cbProfile = null; cbSaveSession(); cbRenderAcctBtn();
+  if (tok) cbFetch("/auth/v1/logout", {method: "POST", headers: {"Authorization": "Bearer " + tok}}).catch(function(){});
+}
+
+/* ---- account UI (injected, additive) ---- */
+function cbRenderAcctBtn(){
+  var btn = document.getElementById("cloudAcctBtn"); if (!btn) return;
+  btn.innerHTML = '<span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 20c1.5-3.6 4.5-5 8-5s6.5 1.4 8 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>' + (cbSession ? '<span style="position:absolute;top:4px;inset-inline-end:4px;width:8px;height:8px;border-radius:50%;background:#22c55e"></span>' : "");
+  btn.style.position = "relative";
+  btn.title = cbSession ? ("حسابي — " + (cbProfile ? cbProfile.full_name : cbSession.user.email)) : "دخول / حساب جديد";
+}
+function cbOpenAuth(){
+  var box = $("modalBox"); if (!box) return;
+  if (cbSession){
+    box.innerHTML = '<button class="modal-close" onclick="closeModal()">✕</button>'
+      + '<h3 style="margin-bottom:8px">حسابي في «عندك»</h3>'
+      + '<p style="font-weight:700">' + esc(cbProfile ? cbProfile.full_name : "") + '</p>'
+      + '<p style="color:var(--muted);font-weight:600">' + esc(cbSession.user.email) + (cbProfile ? ' — الدور: ' + esc(cbProfile.role) : '') + '</p>'
+      + '<p style="color:var(--muted);font-weight:600;margin-top:6px">حسابك سحابي: طلباتك تُحفظ في قاعدة بيانات المنصة وتظهر لك على أي جهاز.</p>'
+      + '<button class="btn btn-primary btn-block" style="margin-top:14px" onclick="ANDEK_CLOUD.signOut();closeModal();toast(\'تم تسجيل الخروج\')">تسجيل الخروج</button>';
+  } else {
+    box.innerHTML = '<button class="modal-close" onclick="closeModal()">✕</button>'
+      + '<h3 style="margin-bottom:6px">الدخول إلى «عندك»</h3>'
+      + '<p style="color:var(--muted);font-weight:600;margin-bottom:10px">بحساب سحابي واحد: اطلب من أي جهاز، وتابع طلباتك ومحفظتك أينما كنت.</p>'
+      + '<div id="cbAuthMsg"></div>'
+      + '<label>الاسم الكامل (للحساب الجديد فقط)</label><input id="cbName" autocomplete="name">'
+      + '<label>رقم الهاتف (للحساب الجديد فقط)</label><input id="cbPhone" inputmode="tel" placeholder="0551234567">'
+      + '<label>البريد الإلكتروني</label><input id="cbEmail" type="email" autocomplete="email">'
+      + '<label>كلمة المرور</label><input id="cbPass" type="password" autocomplete="current-password">'
+      + '<div style="display:flex;gap:8px;margin-top:14px"><button class="btn btn-primary" style="flex:1" onclick="ANDEK_CLOUD.uiSignIn()">دخول</button>'
+      + '<button class="btn btn-soft" style="flex:1" onclick="ANDEK_CLOUD.uiSignUp()">إنشاء حساب جديد</button></div>';
+  }
+  $("modalOverlay").classList.add("open");
+}
+function cbMsg(t){ var m = $("cbAuthMsg"); if (m) m.innerHTML = '<div class="empty" style="color:var(--red);margin-bottom:8px">' + esc(t) + '</div>'; }
+function cbUiSignUp(){
+  var name = $("cbName").value.trim(), phone = $("cbPhone").value.trim(), email = $("cbEmail").value.trim(), pass = $("cbPass").value;
+  if (!name) return cbMsg("اكتب الاسم الكامل لإنشاء الحساب");
+  if (!validDZPhone(phone)) return cbMsg("رقم هاتف جزائري صحيح إلزامي لإنشاء الحساب");
+  if (!email || pass.length < 6) return cbMsg("بريد صحيح وكلمة مرور من 6 أحرف على الأقل");
+  cbSignUp(name, phone, email, pass).then(function(){ closeModal(); toast("مرحباً بك في «عندك» — تم إنشاء حسابك السحابي"); })
+  .catch(function(e){ cbMsg("تعذّر إنشاء الحساب — " + (e.message || "خطأ")); });
+}
+function cbUiSignIn(){
+  var email = $("cbEmail").value.trim(), pass = $("cbPass").value;
+  if (!email || !pass) return cbMsg("اكتب البريد وكلمة المرور");
+  cbSignIn(email, pass).then(function(){ closeModal(); toast("تم تسجيل الدخول — أهلاً بعودتك"); })
+  .catch(function(){ cbMsg("بيانات دخول غير صحيحة — تحقق وحاول مجدداً"); });
+}
+
+/* ---- order dual-write (local first, cloud when signed in) ---- */
+var cbOrigSubmit = window.submitOrder;
+if (typeof cbOrigSubmit === "function"){
+  window.submitOrder = function(){
+    var beforeId = S.orders.length ? S.orders[0].id : null;
+    cbOrigSubmit();
+    try {
+      if (!cbSession || !cbSession.user) return;
+      var o = S.orders[0];
+      if (!o || o.id === beforeId || o.cloudId) return;
+      var store = S.stores.find(function(s){ return s.id === o.storeId; });
+      if (!store || !store.cloudId) return;
+      var payRaw = (o.buyer && o.buyer.pay) || "";
+      var pay = payRaw === "wallet" || payRaw.indexOf("عندك كاش") >= 0 ? "wallet"
+        : payRaw.indexOf("CIB") >= 0 ? "cib"
+        : payRaw.indexOf("الذهبية") >= 0 ? "edahabia"
+        : payRaw.indexOf("BaridiMob") >= 0 ? "baridimob" : "cash";
+      var row = {buyer_id: cbSession.user.id, store_id: store.cloudId, status: "placed",
+        fulfilment: o.method === "pickup" ? "pickup" : "home", payment_method: pay,
+        subtotal_dzd: Math.round(o.subtotal || 0), delivery_fee_dzd: Math.round(o.fee || 0),
+        discount_dzd: Math.round((o.discount || 0) + (o.pointsDiscount || 0)),
+        wallet_paid_dzd: pay === "wallet" ? Math.round(o.total || 0) : 0,
+        tip_dzd: Math.round(o.tip || 0), total_dzd: Math.round(o.total || 0),
+        buyer_name: o.buyer.name, buyer_phone: o.buyer.phone,
+        delivery_address: o.buyer.address || null, coupon_code: o.promo || null, is_gift: !!o.gift};
+      cbFetch("/rest/v1/orders", {method: "POST", headers: {"Prefer": "return=representation"}, body: row})
+      .then(function(rows){
+        var co = rows && rows[0]; if (!co) return;
+        o.cloudId = co.id; o.cloudRef = co.ref; save();
+        var items = [];
+        o.items.forEach(function(it){
+          var p = S.products.find(function(x){ return x.id === it.pid; });
+          if (p && p.cloudId) items.push({order_id: co.id, product_id: p.cloudId, name_snapshot: it.name, price_snapshot: Math.round(it.price), qty: it.qty});
+        });
+        if (items.length) cbFetch("/rest/v1/order_items", {method: "POST", body: items}).catch(function(){});
+      }).catch(function(){});
+    } catch(e){}
+  };
+}
+
+/* ---- boot ---- */
+function cbInit(){
+  var themeBtn = document.getElementById("themeBtn");
+  if (themeBtn && themeBtn.parentNode && !document.getElementById("cloudAcctBtn")){
+    var btn = document.createElement("button");
+    btn.className = "icon-btn"; btn.id = "cloudAcctBtn"; btn.type = "button";
+    btn.addEventListener("click", cbOpenAuth);
+    themeBtn.parentNode.insertBefore(btn, themeBtn);
+    cbRenderAcctBtn();
+  }
+  cbSyncCatalog();
+  if (cbSession) cbLoadProfile();
+}
+window.ANDEK_CLOUD = {signUp: cbSignUp, signIn: cbSignIn, signOut: cbSignOut, sync: cbSyncCatalog,
+  uiSignIn: cbUiSignIn, uiSignUp: cbUiSignUp, openAuth: cbOpenAuth,
+  session: function(){ return cbSession; }, profile: function(){ return cbProfile; }};
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", cbInit); else cbInit();
+})();
+</script>
 </body>
+
+
 </html>
