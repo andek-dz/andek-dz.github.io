@@ -2717,6 +2717,14 @@ function cbOpenAuth(mode){
   $("modalOverlay").classList.add("open");
 }
 function cbMsg(t){ var m = $("cbAuthMsg"); if (m) m.innerHTML = '<div class="cb-alert">' + esc(t) + '</div>'; }
+function cbErrAr(e){
+  var m = (e && e.message) || "";
+  if (/rate limit/i.test(m)) return "امتلأ حدّ إرسال رسائل البريد مؤقتاً — أعد المحاولة بعد قليل";
+  if (/already registered|already exists/i.test(m)) return "هذا البريد مسجّل أصلاً — سجّل الدخول بدلاً من إنشاء حساب جديد";
+  if (/invalid login/i.test(m)) return "بيانات دخول غير صحيحة — تحقق وحاول مجدداً";
+  if (/password/i.test(m)) return "كلمة المرور ضعيفة — اختر كلمة أطول";
+  return m || "خطأ";
+}
 function cbMsgOk(t){ var m = $("cbAuthMsg"); if (m) m.innerHTML = '<div class="cb-ok">' + esc(t) + '</div>'; }
 function cbShowPending(email){
   cbPendingEmail = email || cbPendingEmail;
@@ -2785,7 +2793,7 @@ function cbUiSignUp(){
   })
   .catch(function(e){
     if (e && e.message === "account_exists") cbMsg("هذا البريد مسجّل أصلاً — سجّل الدخول، أو أكّد بريدك من رابط التأكيد المرسل إليه");
-    else cbMsg("تعذّر إنشاء الحساب — " + (e.message || "خطأ"));
+    else cbMsg("تعذّر إنشاء الحساب — " + cbErrAr(e));
   });
 }
 function cbUiSignIn(){
