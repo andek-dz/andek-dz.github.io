@@ -2637,9 +2637,9 @@ function cbSignIn(email, password){
   return cbFetch("/auth/v1/token?grant_type=password", {method: "POST", headers: {"Authorization": "Bearer " + CB_ANON}, body: {email: email, password: password}})
   .then(function(data){ cbSession = data; cbSaveSession(); return cbEnsureProfile().then(function(){ return cbLoadProfile(); }); });
 }
-function cbResendConfirmation(email){
+function cbResendConfirmation(email, type){
   var redirect = window.location.href.split("#")[0];
-  return cbFetch("/auth/v1/resend?redirect_to=" + encodeURIComponent(redirect), {method: "POST", headers: {"Authorization": "Bearer " + CB_ANON}, body: {type: "signup", email: email}});
+  return cbFetch("/auth/v1/resend?redirect_to=" + encodeURIComponent(redirect), {method: "POST", headers: {"Authorization": "Bearer " + CB_ANON}, body: {type: type || "signup", email: email}});
 }
 function cbRecover(email){
   var redirect = window.location.href.split("#")[0];
@@ -2720,22 +2720,64 @@ function cbMsg(t){ var m = $("cbAuthMsg"); if (m) m.innerHTML = '<div class="cb-
 function cbErrAr(e){
   var m = (e && e.message) || "";
   if (/rate limit/i.test(m)) return "امتلأ حدّ إرسال رسائل البريد مؤقتاً — أعد المحاولة بعد قليل";
+  if (/after \d+ seconds|only request this after/i.test(m)) return "طلبت رمزاً قبل قليل — انتظر حتى ينتهي العدّاد ثم أعد الإرسال";
+  if (/token|otp|expired|invalid.*code/i.test(m)) return "الرمز غير صحيح أو منتهي الصلاحية — تحقق منه أو اطلب رمزاً جديداً";
   if (/already registered|already exists/i.test(m)) return "هذا البريد مسجّل أصلاً — سجّل الدخول بدلاً من إنشاء حساب جديد";
   if (/invalid login/i.test(m)) return "بيانات دخول غير صحيحة — تحقق وحاول مجدداً";
   if (/password/i.test(m)) return "كلمة المرور ضعيفة — اختر كلمة أطول";
   return m || "خطأ";
 }
 function cbMsgOk(t){ var m = $("cbAuthMsg"); if (m) m.innerHTML = '<div class="cb-ok">' + esc(t) + '</div>'; }
-function cbShowPending(email){
+function cbShowPending(email){ cbShowOtp(email, "signup"); }
+function cbShowOtp(email, mode){
   cbPendingEmail = email || cbPendingEmail;
+  cbOtpMode = mode || "signup";
   var box = $("modalBox"); if (!box) return;
+  var isRec = cbOtpMode === "recovery";
   box.innerHTML = '<button class="modal-close" onclick="closeModal()">✕</button>'
-    + '<h3 style="margin-bottom:6px">أكّد بريدك الإلكتروني</h3>'
-    + '<p style="color:var(--muted);font-weight:600;margin-bottom:12px">أرسلنا رابط التأكيد إلى <b>' + esc(cbPendingEmail) + '</b>. افتح بريدك واضغط الرابط، وستعود إلى هنا مسجّلاً دخولك تلقائياً. تحقق من مجلد الرسائل غير المرغوبة إن لم يصلك خلال دقائق.</p>'
+    + '<h3 style="margin-bottom:6px">' + (isRec ? "استعادة كلمة المرور" : "أكّد بريدك الإلكتروني") + '</h3>'
+    + '<p style="color:var(--muted);font-weight:600;margin-bottom:12px">أرسلنا رمزاً مكوّناً من 8 أرقام إلى <b>' + esc(cbPendingEmail) + '</b>. أدخله هنا — وتحقق من مجلد الرسائل غير المرغوبة إن لم يصلك خلال دقائق.</p>'
     + '<div id="cbAuthMsg"></div>'
-    + '<button class="btn btn-primary btn-block" onclick="ANDEK_CLOUD.uiResend()">إعادة إرسال رابط التأكيد</button>'
+    + '<div class="cb-field cb-otp"><label for="cbOtp">رمز التأكيد</label><input id="cbOtp" inputmode="numeric" autocomplete="one-time-code" placeholder="––––––––"></div>'
+    + '<button class="btn btn-primary btn-block" onclick="ANDEK_CLOUD.uiVerifyOtp()">' + (isRec ? "التحقق من الرمز" : "تأكيد الرمز") + '</button>'
+    + '<button class="btn btn-soft btn-block" id="cbResendBtn" style="margin-top:8px" onclick="ANDEK_CLOUD.uiResend()">إعادة إرسال الرمز</button>'
     + '<button class="btn btn-soft btn-block" style="margin-top:8px" onclick="ANDEK_CLOUD.openAuth()">العودة إلى الدخول</button>';
   $("modalOverlay").classList.add("open");
+  cbStartOtpTimer();
+}
+var cbOtpMode = "signup", cbOtpTimerId = null;
+function cbStartOtpTimer(){
+  var left = 60, btn = $("cbResendBtn");
+  if (cbOtpTimerId) clearInterval(cbOtpTimerId);
+  if (!btn) return;
+  btn.disabled = true; btn.textContent = "إعادة إرسال الرمز (" + left + ")";
+  cbOtpTimerId = setInterval(function(){
+    left--;
+    var b = $("cbResendBtn");
+    if (!b){ clearInterval(cbOtpTimerId); cbOtpTimerId = null; return; }
+    if (left <= 0){ clearInterval(cbOtpTimerId); cbOtpTimerId = null; b.disabled = false; b.textContent = "إعادة إرسال الرمز"; return; }
+    b.textContent = "إعادة إرسال الرمز (" + left + ")";
+  }, 1000);
+}
+function cbVerifyOtp(email, token, mode){
+  return cbFetch("/auth/v1/verify", {method: "POST", headers: {"Authorization": "Bearer " + CB_ANON},
+    body: {type: mode === "recovery" ? "recovery" : "signup", email: email, token: token}})
+  .then(function(data){
+    if (!data || !data.access_token) throw new Error("verify_no_session");
+    cbSession = data; cbSaveSession();
+    if (mode === "recovery"){ cbShowSetPassword(); return null; }
+    return cbEnsureProfile().then(function(){ return cbLoadProfile(); });
+  });
+}
+function cbUiVerifyOtp(){
+  var token = (($("cbOtp") && $("cbOtp").value) || "").replace(/\s+/g, "");
+  if (token.length < 6) return cbMsg("اكتب الرمز المكوّن من 8 أرقام كما وصلك في البريد");
+  var mode = cbOtpMode;
+  cbVerifyOtp(cbPendingEmail, token, mode).then(function(){
+    if (mode === "recovery") return;
+    closeModal(); toast("تم تأكيد بريدك — أهلاً بك في «عندك»"); cbAfterAuth();
+  })
+  .catch(function(e){ cbMsg(cbErrAr(e)); });
 }
 function cbShowSetPassword(){
   var box = $("modalBox"); if (!box) return;
@@ -2750,14 +2792,15 @@ function cbShowSetPassword(){
 function cbUiResend(){
   var email = cbPendingEmail || (($("cbEmail") && $("cbEmail").value.trim()) || "");
   if (!email) return cbMsg("اكتب بريدك أولاً");
-  cbResendConfirmation(email).then(function(){ cbMsgOk("أُرسل رابط تأكيد جديد — تفقد بريدك"); })
-  .catch(function(){ cbMsg("تعذّرت إعادة الإرسال الآن — حاول بعد قليل"); });
+  cbResendConfirmation(email, cbOtpMode === "recovery" ? "recovery" : "signup")
+  .then(function(){ cbMsgOk("أُرسل رمز جديد — تفقد بريدك"); cbStartOtpTimer(); })
+  .catch(function(e){ cbMsg(cbErrAr(e)); });
 }
 function cbUiRecover(){
   var email = (($("cbEmail") && $("cbEmail").value.trim()) || "");
   if (!email) return cbMsg("اكتب بريدك في الحقل أعلاه ثم اضغط «نسيت كلمة المرور؟» مجدداً");
-  cbRecover(email).then(function(){ cbMsgOk("أرسلنا رابط استعادة كلمة المرور إلى بريدك — اضغطه لتعيين كلمة جديدة"); })
-  .catch(function(){ cbMsg("تعذّر الإرسال الآن — حاول بعد قليل"); });
+  cbRecover(email).then(function(){ cbShowOtp(email, "recovery"); cbMsgOk("أرسلنا رمز الاستعادة إلى بريدك — أدخله هنا"); })
+  .catch(function(e){ cbMsg(cbErrAr(e)); });
 }
 function cbUiSetPassword(){
   var pass = $("cbNewPass").value;
@@ -2804,7 +2847,7 @@ function cbUiSignIn(){
   .catch(function(e){
     if (e && /not confirmed/i.test(e.message || "")){
       var m = $("cbAuthMsg");
-      if (m) m.innerHTML = '<div class="cb-alert">بريدك غير مؤكّد بعد — اضغط رابط التأكيد الذي أرسلناه إلى بريدك، أو أعد إرساله من هنا.</div><button class="btn btn-soft btn-block" style="margin:0 0 12px" onclick="ANDEK_CLOUD.uiResend()">إعادة إرسال رابط التأكيد</button>';
+      if (m) m.innerHTML = '<div class="cb-alert">بريدك غير مؤكّد بعد — أدخل رمز التأكيد الذي أرسلناه إلى بريدك.</div><button class="btn btn-soft btn-block" style="margin:0 0 12px" onclick="ANDEK_CLOUD.showPending()">إدخال رمز التأكيد</button>';
     } else cbMsg("بيانات دخول غير صحيحة — تحقق وحاول مجدداً");
   });
 }
@@ -2873,7 +2916,7 @@ if (typeof cbOrigSubmit === "function"){
 function cbInit(){
   if (!document.getElementById("cbStyle")){
     var st = document.createElement("style"); st.id = "cbStyle";
-    st.textContent = ".cb-field{margin:0 0 12px}.cb-field label{display:block;font-weight:800;margin:0 0 6px;font-size:14px}.cb-field input{width:100%;box-sizing:border-box;display:block}.cb-tabs{display:flex;gap:8px;margin:0 0 14px}.cb-tabs .btn{flex:1}.cb-alert{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:12px;padding:9px 12px;font-weight:700;margin:0 0 12px;font-size:14px}html[data-theme='dark'] .cb-alert{background:#3f1d1d;border-color:#7f1d1d;color:#fca5a5}.cb-ok{background:#f0fdf4;border:1px solid #bbf7d0;color:#15803d;border-radius:12px;padding:9px 12px;font-weight:700;margin:0 0 12px;font-size:14px}html[data-theme='dark'] .cb-ok{background:#14291a;border-color:#14532d;color:#86efac}";
+    st.textContent = ".cb-field{margin:0 0 12px}.cb-field label{display:block;font-weight:800;margin:0 0 6px;font-size:14px}.cb-field input{width:100%;box-sizing:border-box;display:block}.cb-tabs{display:flex;gap:8px;margin:0 0 14px}.cb-tabs .btn{flex:1}.cb-alert{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:12px;padding:9px 12px;font-weight:700;margin:0 0 12px;font-size:14px}html[data-theme='dark'] .cb-alert{background:#3f1d1d;border-color:#7f1d1d;color:#fca5a5}.cb-ok{background:#f0fdf4;border:1px solid #bbf7d0;color:#15803d;border-radius:12px;padding:9px 12px;font-weight:700;margin:0 0 12px;font-size:14px}html[data-theme='dark'] .cb-ok{background:#14291a;border-color:#14532d;color:#86efac}.cb-otp input{text-align:center;font-size:22px;font-weight:800;letter-spacing:6px;direction:ltr}";
     document.head.appendChild(st);
   }
   var themeBtn = document.getElementById("themeBtn");
@@ -2890,7 +2933,7 @@ function cbInit(){
 }
 window.ANDEK_CLOUD = {signUp: cbSignUp, signIn: cbSignIn, signOut: cbSignOut, sync: cbSyncCatalog,
   uiSignIn: cbUiSignIn, uiSignUp: cbUiSignUp, openAuth: cbOpenAuth,
-  uiResend: cbUiResend, uiRecover: cbUiRecover, uiSetPassword: cbUiSetPassword, showPending: cbShowPending,
+  uiResend: cbUiResend, uiRecover: cbUiRecover, uiSetPassword: cbUiSetPassword, showPending: cbShowPending, uiVerifyOtp: cbUiVerifyOtp,
   session: function(){ return cbSession; }, profile: function(){ return cbProfile; }};
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", cbInit); else cbInit();
 })();
