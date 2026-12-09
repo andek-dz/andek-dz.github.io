@@ -1995,21 +1995,19 @@ function rejectEntity(kind, id){
   save(); renderAudit();
   toast("رُفض التوثيق وأُشعر صاحبه");
 }
-const ADMIN_PIN = "1234";
 let adminUnlocked = false;
+function cloudIsAdmin(){
+  try { const p = window.ANDEK_CLOUD && ANDEK_CLOUD.profile(); return !!(p && p.role === "admin"); }
+  catch(e){ return false; }
+}
 function unlockAdmin(){
-  const waitP = throttleWait("andek_pin");
-  if (waitP){ toast("محاولات كثيرة خاطئة — انتظر " + waitP + " ثانية"); return; }
-  const v = (($("adminPin") || {}).value || "").trim();
-  if (v === ADMIN_PIN){
-    throttleReset("andek_pin");
+  if (cloudIsAdmin()){
     adminUnlocked = true;
-    audit("لوحة الإدارة", "دخول ناجح", "فُتحت لوحة الإدارة برمز الدخول التجريبي");
+    audit("لوحة الإدارة", "دخول مدير", "فُتحت لوحة الإدارة بحساب مدير المنصة السحابي");
     save(); renderAudit(); toast("مرحباً بك في لوحة الإدارة");
   } else {
-    throttleFail("andek_pin", 5, 60);
-    audit("لوحة الإدارة", "محاولة دخول فاشلة", "أُدخل رمز دخول خاطئ");
-    save(); toast("رمز خاطئ — حاول مرة أخرى");
+    toast("هذه اللوحة للإدارة فقط — سجّل الدخول بحساب مدير المنصة");
+    if (window.ANDEK_CLOUD) ANDEK_CLOUD.openAuth();
   }
 }
 function lockAdmin(){ adminUnlocked = false; renderAudit(); toast("قُفلت لوحة الإدارة"); }
@@ -2019,11 +2017,11 @@ function renderAudit(){
     $("adminAnalytics").innerHTML = "";
     $("auditBody").innerHTML = "";
     const bar0 = $("adminBar"); if (bar0) bar0.innerHTML = "";
+    if (cloudIsAdmin()){ adminUnlocked = true; renderAudit(); return; }
     $("adminQueue").innerHTML = '<div class="panel" style="max-width:460px;margin:10px auto;text-align:center;padding:30px 24px">'
       + '<div style="display:grid;place-items:center;width:60px;height:60px;border-radius:50%;background:var(--tint);margin:0 auto 12px">' + ico("shield", 28) + '</div>'
-      + '<h3>لوحة الإدارة محمية</h3><p style="color:var(--muted);font-weight:600;margin:8px 0 16px">أدخل رمز الدخول التجريبي للوصول إلى مراجعة الوثائق وتحليلات المنصة وسجلّ النظام.</p>'
-      + '<div style="display:flex;gap:8px;justify-content:center"><input id="adminPin" type="password" inputmode="numeric" placeholder="رمز الدخول" style="max-width:170px;text-align:center" onkeydown="if(event.key===\'Enter\')unlockAdmin()"><button class="btn btn-primary" onclick="unlockAdmin()">دخول</button></div>'
-      + '<p style="margin-top:14px;font-size:12.5px;color:var(--muted);font-weight:700">الرمز التجريبي للعرض: 1234 — في النسخة الحقيقية يُستبدل بدخول آمن من الخادم</p></div>';
+      + '<h3>لوحة الإدارة محمية</h3><p style="color:var(--muted);font-weight:600;margin:8px 0 16px">هذه اللوحة مخصصة لإدارة المنصة فقط، ولا تُفتح إلا بعد تسجيل الدخول بحساب مدير معتمد من الخادم.</p>'
+      + '<button class="btn btn-primary" onclick="unlockAdmin()">تسجيل الدخول بحساب المدير</button></div>';
     return;
   }
   const bar = $("adminBar"); if (bar) bar.innerHTML = '<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn btn-ghost btn-sm" onclick="lockAdmin()">قفل اللوحة</button></div>';
@@ -2119,6 +2117,7 @@ function renderMyComplaints(){
 }
 function renderAdminComplaints(){
   const box = $("adminComplaints"); if (!box) return;
+  if (!adminUnlocked && !cloudIsAdmin()){ box.innerHTML = ""; return; }
   const list = S.complaints || [];
   box.innerHTML = '<div class="panel"><h3>الشكاوى والنزاعات</h3><div class="sub">متابعة رسمية: حدّث حالة كل شكوى، ويُسجَّل كل تحديث في سجلّ النظام.</div>'
     + (list.length ? list.map(c => `<div style="border:1px solid var(--border);border-radius:14px;padding:12px 14px;margin-top:10px">
@@ -2201,6 +2200,7 @@ function submitContact(ev){
 }
 function renderAdminInbox(){
   const box = $("adminInbox"); if (!box) return;
+  if (!adminUnlocked && !cloudIsAdmin()){ box.innerHTML = ""; return; }
   const list = S.inbox || [];
   const unread = list.filter(m => !m.read).length;
   box.innerHTML = '<div class="panel"><h3>رسائل التواصل' + (unread ? ' <span class="status amber">' + unread + ' غير مقروءة</span>' : '') + '</h3><div class="sub">رسائل مركز المساعدة — تُحفظ في السجل ولا تُمحى</div>'
@@ -2340,6 +2340,7 @@ function restoreSnap(i){
 }
 function renderAdminBackup(){
   const box = $("adminBackup"); if (!box) return;
+  if (!adminUnlocked && !cloudIsAdmin()){ box.innerHTML = ""; return; }
   let snaps = [];
   try { snaps = JSON.parse(localStorage.getItem("andek_snaps_v1") || "[]"); } catch(e){}
   box.innerHTML = '<div class="panel"><h3>النسخ الاحتياطي وحماية البيانات</h3><div class="sub">تصدير واستيراد كامل للبيانات، ولقطات تلقائية (حتى 5) تُحفظ عند كل تغيير — الاستعادة تستبدل البيانات الحالية بعد تأكيدك</div>'
@@ -2586,7 +2587,10 @@ function cbSyncCatalog(){
 function cbLoadProfile(){
   if (!cbSession) return Promise.resolve(null);
   return cbFetch("/rest/v1/profiles?select=*&id=eq." + cbSession.user.id)
-    .then(function(rows){ cbProfile = (rows && rows[0]) || null; cbRenderAcctBtn(); return cbProfile; })
+    .then(function(rows){ cbProfile = (rows && rows[0]) || null; cbRenderAcctBtn();
+      var av = document.querySelector(".view.active");
+      if (av && av.id === "view-audit" && typeof renderAudit === "function") renderAudit();
+      return cbProfile; })
     .catch(function(){ return null; });
 }
 function cbSignUp(name, phone, email, password){
@@ -2733,6 +2737,8 @@ if (document.readyState === "loading") document.addEventListener("DOMContentLoad
 })();
 </script>
 </body>
+
+
 
 
 
