@@ -2736,9 +2736,9 @@ function cbShowOtp(email, mode){
   var isRec = cbOtpMode === "recovery";
   box.innerHTML = '<button class="modal-close" onclick="closeModal()">✕</button>'
     + '<h3 style="margin-bottom:6px">' + (isRec ? "استعادة كلمة المرور" : "أكّد بريدك الإلكتروني") + '</h3>'
-    + '<p style="color:var(--muted);font-weight:600;margin-bottom:12px">أرسلنا رمزاً مكوّناً من 8 أرقام إلى <b>' + esc(cbPendingEmail) + '</b>. أدخله هنا — وتحقق من مجلد الرسائل غير المرغوبة إن لم يصلك خلال دقائق.</p>'
+    + '<p style="color:var(--muted);font-weight:600;margin-bottom:12px">أرسلنا رمزاً مكوّناً من 6 أرقام إلى <b>' + esc(cbPendingEmail) + '</b>. أدخله هنا — وتحقق من مجلد الرسائل غير المرغوبة إن لم يصلك خلال دقائق.</p>'
     + '<div id="cbAuthMsg"></div>'
-    + '<div class="cb-field cb-otp"><label for="cbOtp">رمز التأكيد</label><input id="cbOtp" inputmode="numeric" autocomplete="one-time-code" placeholder="––––––––"></div>'
+    + '<div class="cb-field cb-otp"><label for="cbOtp">رمز التأكيد</label><input id="cbOtp" inputmode="numeric" autocomplete="one-time-code" placeholder="––––––"></div>'
     + '<button class="btn btn-primary btn-block" onclick="ANDEK_CLOUD.uiVerifyOtp()">' + (isRec ? "التحقق من الرمز" : "تأكيد الرمز") + '</button>'
     + '<button class="btn btn-soft btn-block" id="cbResendBtn" style="margin-top:8px" onclick="ANDEK_CLOUD.uiResend()">إعادة إرسال الرمز</button>'
     + '<button class="btn btn-soft btn-block" style="margin-top:8px" onclick="ANDEK_CLOUD.openAuth()">العودة إلى الدخول</button>';
@@ -2771,7 +2771,7 @@ function cbVerifyOtp(email, token, mode){
 }
 function cbUiVerifyOtp(){
   var token = (($("cbOtp") && $("cbOtp").value) || "").replace(/\s+/g, "");
-  if (token.length < 6) return cbMsg("اكتب الرمز المكوّن من 8 أرقام كما وصلك في البريد");
+  if (token.length < 6) return cbMsg("اكتب الرمز المكوّن من 6 أرقام كما وصلك في البريد");
   var mode = cbOtpMode;
   cbVerifyOtp(cbPendingEmail, token, mode).then(function(){
     if (mode === "recovery") return;
